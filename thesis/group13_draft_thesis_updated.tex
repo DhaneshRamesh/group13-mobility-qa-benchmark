@@ -1,0 +1,887 @@
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%  Group 13 — DATA5925 Draft Thesis
+%  Waypoint Analytics: a multi-task benchmark for mobility & POI reasoning
+%
+%  The figure in Section 3.3.3 requires fig_task3_kuwait.pdf in the project.
+%  If it is not uploaded yet, comment out that figure environment.
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\documentclass[mstat,12pt]{unswthesis}
+
+\linespread{1}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+
+\makeatletter
+\@ifundefined{@degreetext}{}{\renewcommand{\@degreetext}{Master of Data Science and Decisions}}
+\@ifundefined{degreetext}{}{\renewcommand{\degreetext}{Master of Data Science and Decisions}}
+\@ifundefined{degreename}{}{\renewcommand{\degreename}{Master of Data Science and Decisions}}
+\makeatother
+
+% ---- authoring helpers: delete these tags as sections are finished ----
+\newcommand{\todo}[1]{\textcolor{red}{\textbf{[TODO:} #1\textbf{]}}}
+\newcommand{\owner}[1]{\textcolor{blue}{\textbf{[Owner: #1]}}}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\title{Waypoint Analytics: A Multi-Task Benchmark for Mobility and
+Point-of-Interest Reasoning with Large Language Models}
+
+\authornameonly{Group 13}
+
+\author{
+  Parth Mody (z5580630)\\
+  Dhanesh Ramesh (z5593959)\\
+  Chinmoy Hazarika (z5626154)\\
+  Hanju Zheng (z5540710)\\
+  Jiayi Peng (z5577409)\\[\bigskipamount]
+  Supervisor: Ruiyi \todo{add supervisor's full name/title}
+}
+
+\copyrightfalse
+\figurespagefalse
+\tablespagefalse
+
+\begin{document}
+
+\beforepreface
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\prefacesection{Plagiarism statement}
+\vskip 6pc \noindent I declare that this thesis is my own work, except where
+acknowledged, and has not been submitted for academic credit elsewhere.
+
+\vskip 2pc \noindent I acknowledge that the assessor of this thesis may, for the
+purpose of assessing it:
+\begin{itemize}
+\item Reproduce it and provide a copy to another member of the University; and/or,
+\item Communicate a copy of it to a plagiarism checking service (which may then
+retain a copy of it on its database for the purpose of future plagiarism checking).
+\end{itemize}
+\vskip 2pc \noindent I certify that I have read and understood the University
+Rules in respect of Student Academic Misconduct.\vspace{18pt}
+
+\vskip 2pc \noindent Signed: \rule{7cm}{0.25pt} \hfill Date: \rule{4cm}{0.25pt}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\prefacesection{Acknowledgements}
+\noindent \todo{short paragraph thanking the supervisor and the CRUISE group for
+the Massive-STEPS dataset. Fill near the end.}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\prefacesection{Abstract}
+\owner{Dhanesh / Chinmoy}
+\noindent Large language models are increasingly applied to human-mobility and
+point-of-interest (POI) data, yet there is no unified benchmark that tests the
+distinct kinds of reasoning this domain requires. This thesis introduces
+\emph{Waypoint Analytics}, a multi-task benchmark built on the Massive-STEPS
+check-in dataset. It defines five complementary tasks: next-POI category
+prediction, weekday/weekend inference, two-period change detection, zero-shot POI
+reasoning, and user-preference-shift prediction, together with a shared question
+format and a reference web application that hosts the tasks and their evaluation.
+A single zero-shot language model, evaluated identically across all five tasks,
+scores anywhere from chance to ceiling, and on the change-detection task it
+disagrees with the rule-derived gold labels on seven of nine cities while its written
+explanations are graded highly. Inspection of the underlying distributions shows why:
+in five of the nine cities the largest theme-level movement is not the one the label
+names, and in four of those it is a decline, which the single-label schema cannot
+express. This is a preliminary result on small item sets, and the item counts are
+scaled in the work that follows.
+\todo{tighten to the final word limit once the results are frozen.}
+
+\afterpreface
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\chapter{Introduction}\label{ch-intro}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\section{Motivation}
+\noindent Human-mobility traces sequences of place visits recorded over time 
+are a rich signal for understanding individual behaviour and the character of urban
+space. Location-based check-in data pairs each visit with a semantic category (a
+caf\'e, a train station, a park), so a trajectory is not merely a sequence of
+coordinates but a sequence of \emph{activities}. This makes mobility data an unusually
+natural target for large language models (LLMs), which reason over semantic sequences
+rather than raw geometry, and a growing body of work applies LLMs to next-location
+prediction, trajectory understanding, and spatiotemporal question answering.
+
+Progress in this area is nonetheless hard to measure. Evaluations are scattered across
+datasets, task formulations, and metrics. A model reported as strong at next-POI
+recommendation on one dataset may never have been tested on whether it can infer
+temporal context, characterise how a place has changed over years, or reason about a
+stated change in a user's preferences. These are distinct reasoning skills, and
+performance on any one of them says little about the others.
+
+What is missing is a single, well-documented dataset over which several complementary
+reasoning skills are posed in a common question format, scored with common metrics,
+and reported side by side. That is the gap this thesis addresses.
+
+\section{Problem statement}
+\noindent There is no unified, multi-task benchmark that separates the distinct kinds
+of reasoning required over semantic mobility data and evaluates them consistently on a
+single, well-documented check-in dataset. Existing evaluations either target one task
+in isolation, or compare models across datasets whose construction, coverage, and
+category taxonomies differ enough that the resulting numbers are not directly
+comparable. It is therefore difficult to answer a question of the form: \emph{which
+kinds of mobility reasoning are current LLMs actually good at, and where do they fail?}
+
+A benchmark that answers this must satisfy three requirements. First, all tasks must be
+posed over the same underlying data, so that differences in performance reflect the task
+rather than the corpus. Second, items must share a schema and a scoring protocol, so
+that closed-answer and open-answer tasks can be reported together. Third, the evaluation
+must be reproducible: a fixed model version, a fixed prompt, and a recorded date, since
+model endpoints move.
+
+\section{Contributions}
+\noindent This thesis makes the following contributions:
+\begin{itemize}
+\item \textbf{A five-task benchmark} for mobility and POI reasoning defined over the
+Massive-STEPS check-in dataset~\cite{massivesteps}, with a shared question schema
+covering both multiple-choice and open-answer items.
+\item \textbf{A two-period change-detection task} (Task~3) which, unlike the
+within-period tasks that dominate the literature, asks a model to characterise how a
+city's visitation pattern changed between 2013 and 2018.
+\item \textbf{A reference implementation}: a deployed web application hosting all five
+tasks, their items, and their evaluation, so that results are inspectable item by item
+rather than reported only as aggregate scores.
+\item \textbf{A consistent evaluation of a zero-shot LLM across all five tasks}, under
+one model on one date, showing a spread of difficulty from near-chance to ceiling and
+identifying where each task's construction, rather than the model, limits what is being
+measured.
+\item \textbf{An analysis of the data and design constraints that shape the benchmark}:
+near-zero cross-period user overlap, which precludes per-user modelling on Task~3;
+severe period-size imbalance across cities; and the demonstration that Task~3's
+single-label change schema fails to name the largest theme-level movement in five of the
+nine cities evaluated.
+\end{itemize}
+
+\section{Thesis structure}
+\noindent Chapter~\ref{ch-background} reviews the dataset and related benchmarks.
+Chapter~\ref{ch-design} defines the shared item schema, the construction pipeline, each
+of the five tasks, and the reference implementation. Chapter~\ref{ch-results} reports
+the experimental setup and the results across all five tasks.
+Chapter~\ref{ch-conclusion} discusses the findings, states the limitations, and sets out
+the work planned before the final submission.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\chapter{Background and Related Work}\label{ch-background}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\owner{Hanju (2.1, 2.2) \& Jiayi (2.3, 2.4)}
+
+\section{Mobility and POI datasets}
+\noindent The benchmark is built on Massive-STEPS~\cite{massivesteps}, a large-scale, multi-city check-in dataset derived from the Semantic Trails Dataset and enriched with Foursquare Open Source Places metadata. It covers two periods (2013 and 2018) across 15 geographically and culturally diverse cities spanning East Asia, Southeast Asia, North America, South America, Australia, the Middle East, and Europe. The dataset includes approximately 1.2 million check-in records with rich semantic information such as venue names, addresses, POI categories, and geographic coordinates. A deliberate emphasis on under-explored regions---including cities such as Jakarta, Kuwait City, and Petaling Jaya---addresses the geographic saturation that has historically limited POI recommendation research to major urban centers~\cite{massivesteps}.
+
+The POI category taxonomy in Massive-STEPS is hierarchical and semantically grounded, encompassing categories such as restaurants, cafes, bars, shopping malls, train stations, parks, and residential venues. This taxonomy enables both fine-grained and coarse-grained reasoning about urban visitation patterns. The 2013/2018 split is particularly valuable for longitudinal analysis: it allows the benchmark to test whether models can detect temporal shifts in urban behavior, a capability that static datasets cannot evaluate. However, the dataset inherits limitations from its source material, including sparsity in several cities and the absence of user demographic or social-network information, which restricts personalized or socially-aware recommendation tasks~\cite{massivesteps}.
+
+In contrast to older datasets such as the Foursquare check-in dataset (2012--2013) or the Gowalla dataset, Massive-STEPS offers more recent data (2017--2018), longer-duration trajectories (up to 24 months), and broader geographic coverage. These characteristics make it well-suited for constructing a multi-task benchmark that demands both within-period and cross-period reasoning. The dataset is released under the Apache 2.0 license, and the benchmarking code is publicly available, supporting reproducible research~\cite{massivesteps}.
+
+\section{LLM spatiotemporal reasoning benchmarks}
+\noindent A growing body of work evaluates large language models on spatiotemporal reasoning tasks, yet most benchmarks focus on isolated dimensions rather than integrated, multi-task evaluation over a single dataset. We review the most relevant benchmarks and situate Waypoint Analytics among them.
+
+\textbf{STBench}~\cite{stbench} is a comprehensive benchmark that dissects LLM spatiotemporal capabilities into four dimensions: knowledge comprehension, spatiotemporal reasoning, accurate computation, and downstream applications. It contains over 60,000 QA pairs across 13 tasks, including POI category recognition, trajectory-region relationship detection, and trajectory prediction. STBench evaluates 13 LLMs and reveals that closed-source models (GPT-4o, ChatGPT) outperform open-source counterparts on knowledge comprehension and reasoning tasks, while all models struggle with accurate computation and complex downstream applications. In-context learning and chain-of-thought prompting improve performance on selected tasks, but fine-tuning is required for smaller models to achieve competitive results~\cite{stbench}. STBench is the most comprehensive existing evaluation of LLM spatiotemporal ability, but its tasks are drawn from multiple heterogeneous datasets (Yelp, Xi'an, Geolife), which precludes direct comparison of model performance across tasks.
+
+\textbf{STARK}~\cite{stark} proposes a hierarchical spatiotemporal reasoning benchmark with 14,552 challenges across three complexity levels: state estimation (e.g., field-variable prediction, event localization), spatiotemporal reasoning over states (e.g., inferring spatial-temporal relationships), and world-knowledge-aware reasoning (e.g., intent prediction, landmark-aware navigation). STARK evaluates both LLMs and large reasoning models (LRMs) and finds that LRMs show robust performance across difficulty levels, often competing with or surpassing traditional first-principle-based methods. However, LLMs exhibit limited success in geometric reasoning tasks such as multilateration and triangulation, particularly as complexity increases~\cite{stark}. STARK's focus on sensor-modality diversity and hierarchical reasoning complements our work, but it does not address semantic mobility or POI-specific reasoning.
+
+\textbf{TempReason}~\cite{tempreason} leverages reinforcement learning to improve LLM temporal reasoning by encouraging temporally coherent predictions. It targets cross-calendar temporal reasoning---understanding how events relate across different calendar systems---and demonstrates that RL-based training can significantly enhance performance on duration estimation, temporal relation classification, and multi-hop time-aware question answering. While TempReason advances temporal reasoning methodology, it does not evaluate spatial or mobility-specific reasoning, leaving a gap that Waypoint Analytics addresses~\cite{tempreason}.
+
+\textbf{STReasoner}~\cite{streasoner} introduces a three-stage training paradigm for empowering LLMs in spatiotemporal time-series reasoning: large-scale alignment pretraining to bridge textual and time-series modalities, injection of spatiotemporal reasoning priors via chain-of-thought annotations, and spatial-aware reinforcement learning (S-GRPO) to refine reasoning behavior. STReasoner achieves leading performance among open-source models on etiological, entity, and correlation reasoning tasks, at a fraction of the computational cost of proprietary models. Its spatial-aware reward mechanism---which explicitly encourages models to perform better when spatial structure is provided---is particularly relevant to our benchmark's emphasis on geographic context~\cite{streasoner}. However, STReasoner focuses on time-series data rather than semantic trajectories or POI check-ins.
+
+\textbf{UrbanPlanBench}~\cite{urbanplanbench} evaluates LLMs on urban planning tasks using 300 multiple-choice questions derived from official Chinese planning certification exams. It covers three subjects---basic principles, professional knowledge, and management/regulations---and reveals significant knowledge imbalance among LLMs, with even the most proficient models falling short of professional certification standards. Chain-of-thought prompting and retrieval-augmented generation improve performance, but supervised fine-tuning on domain-specific data is necessary to approach human-level competence~\cite{urbanplanbench}. UrbanPlanBench demonstrates the value of domain-specific benchmarks for urban AI, but its focus on planning knowledge rather than mobility reasoning leaves a complementary niche for our work.
+
+\textbf{USTBench}~\cite{ustbench} benchmarks LLMs as urban agents across four prediction tasks (next-POI, traffic congestion, socio-economic indicator, OD prediction) and five decision-making tasks (traffic-signal control, POI placement, route planning, road planning, urban planning). It introduces process-level structured QA evaluation that probes intermediate reasoning steps (understanding, forecasting, planning, reflection) rather than only final outcomes. USTBench finds that while LLMs handle short-horizon prediction and symbolic reasoning, they struggle with long-horizon planning, geometric reasoning, and error correction under feedback~\cite{ustbench}. This process-level evaluation philosophy aligns with our rubric-based scoring for open-answer tasks, but USTBench's multi-modal data requirements differ from our single-dataset, semantic-trajectory focus.
+
+\textbf{CityBench}~\cite{citybench} evaluates urban perception and decision-making through eight tasks including image geo-localization, geospatial prediction, infrastructure inference, and outdoor navigation. It employs vision-language models and emphasizes multi-modal integration, which is valuable for embodied urban AI but orthogonal to our focus on text-based semantic mobility reasoning.
+
+Collectively, these benchmarks establish that LLMs possess nascent spatiotemporal reasoning capabilities but require domain-specific evaluation to identify precise failure modes. Waypoint Analytics contributes to this landscape by focusing on a single, well-documented mobility dataset and defining complementary reasoning tasks---next-POI category prediction, weekday/weekend inference, two-period change detection, zero-shot POI reasoning, and user preference shift---that are not jointly evaluated by any existing benchmark.
+
+\section{Next-POI prediction and preference modelling}
+\noindent \todo{brief review of next-POI prediction (traditional ML and LLM) and
+preference-shift modelling, since Tasks 1 and 5 build on these.}
+\noindent Next-POI prediction is a core task in POI trajectory modelling and location-based recommendation. Given a user’s current check-in trajectory and historical behaviour, the task aims to predict the next POI or POI category that the user is likely to visit. Massive-STEPS~\cite{massivesteps} adopts this setting as one of its main benchmark tasks, where models are evaluated on their ability to recommend future POIs from real-world check-in trajectories. This task is directly related to our Task 1, which reformulates next-POI category prediction as a multiple-choice QA problem rather than a conventional ranking task. 
+
+Existing next-POI methods range from traditional recommendation and sequence models to more recent deep learning and LLM-based approaches. Massive-STEPS~\cite{massivesteps} evaluates Markov-based models, recurrent neural networks, graph-based models, transformer-style models, and zero-shot LLM methods under the same POI recommendation setting. Traditional models usually encode user IDs, POI IDs, timestamps, coordinates, and POI categories as structured features, while LLM-based methods convert trajectories into textual prompts so that models can use semantic information and commonsense reasoning. However, next-POI prediction mainly tests whether a model can identify historical mobility patterns; it does not fully evaluate whether the model can adapt when user preferences change.
+
+Preference modelling is therefore an important extension of next-POI prediction. GenUP~\cite{GenUP} shows that natural-language user profiles can be generated from LBSN check-in records to capture users’ preferences, routines, behaviours, and long-term mobility patterns. These profiles are then used as system prompts for LLM-based next-POI recommendation, making the recommendation process more interpretable and easier to update. GenUP~\cite{GenUP} also evaluates preference-shift adaptability by injecting short natural-language preference statements into user profiles and observing whether predicted POI categories shift toward the updated preference. This motivates our Task 5, where the model is given a recent POI check-in sequence and a short natural-language user preference update, then asked to choose the next POI category that best matches the updated preference. In this way, Task 1 evaluates trajectory continuation, while Task 5 evaluates whether the model can revise its recommendation in response to explicit preference changes. 
+
+
+\section{Positioning of this work}
+\noindent \todo{one paragraph: what these leave uncovered, and how Waypoint Analytics
+fills the gap (single dataset, complementary tasks, shared format, reference
+implementation). Note that Task~3's two-period framing is not covered by the existing
+within-period literature.}
+\noindent Existing work provides useful foundations for mobility and POI modeling. Massive-STEPS~\cite{massivesteps} offers a reproducible multi-city POI check-in dataset and evaluates supervised recommendation, zero-shot recommendation, and spatiotemporal classification, while GenUP~\cite{GenUP} shows how natural-language user profiles can support the next-POI recommendation. However, these works focus mainly on individual prediction or recommendation settings. Waypoint Analytics fills this gap by converting Massive-STEPS into a shared QA benchmark suite built from a single dataset, with complementary tasks covering next-POI category prediction, weekday/weekend behavior classification, two-period change detection, zero-shot POI reasoning, and user preference shift reasoning. All tasks follow a shared format with explicit contexts, answers, rationales, and evaluation rules, supported by a reference implementation for reproducible benchmark generation. In particular, our two-period change detection task uses the 2013/2018 split in Massive-STEPS to evaluate whether models can identify longitudinal changes in POI visitation patterns, which is not covered by most existing within-period next-POI prediction literature.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\chapter{Benchmark Design}\label{ch-design}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\owner{Each task owner writes their own subsection in 3.3}
+
+\section{Shared question format}
+\noindent All five tasks share a single item schema, so that items can be authored,
+stored, served, and scored uniformly regardless of which task they belong to. Each item
+is one JSON record with the following fields:
+
+\begin{itemize}
+\item \texttt{question\_id}, \texttt{task}, \texttt{city} --- identifiers.
+\item \texttt{question} --- the question posed to the model.
+\item \texttt{context\_sequence} / \texttt{context\_text} --- the evidence the model is
+shown (a check-in sequence, or a pair of category distributions).
+\item \texttt{choices} --- the answer options for closed items; empty for open items.
+\item \texttt{answer} --- the correct option (closed) or a reference answer (open).
+\item \texttt{rationale} --- why that answer is correct.
+\item \texttt{metadata} --- \texttt{answer\_type} (\texttt{closed} or \texttt{open}),
+\texttt{eval\_mode}, \texttt{difficulty}, and, for open items, a
+\texttt{scoring\_rubric}.
+\end{itemize}
+
+The \texttt{answer\_type} field determines how an item is scored. \emph{Closed} items
+(Tasks 1, 2, 5) are scored by exact match against the correct option, reported as
+accuracy and macro-F1 across the answer classes. \emph{Open} items (Tasks 3, 4) are
+scored by an LLM judge, which grades the model's written answer against that item's
+rubric and returns a score in $[0,1]$; the mean over items is reported as the reasoning
+score. Task~3 carries both: a categorical change label scored by exact match, and a
+written explanation scored by rubric.
+
+This separation matters, because the two answer types measure different things. An
+exact-match score asks whether the model selected the right class; a rubric score asks
+whether it reasoned soundly. As Section~\ref{sec-task3-results} shows, a model can do
+the second well while failing the first.
+
+\section{Dataset and item-construction pipeline}
+\noindent Items are constructed from Massive-STEPS, which distributes each city as a set
+of check-in trails. Trail identifiers are prefixed by period (\texttt{2013\_} or
+\texttt{2018\_}), which is what makes the two-period framing of Task~3 possible. The
+dataset is published in a next-POI format in which the POI category and its locality are
+embedded in the natural-language \texttt{inputs} field of each record rather than exposed
+as separate columns; the pipeline therefore parses the category out of that text before
+any aggregation is performed.
+
+The pipeline has three stages, each a separate script so that intermediate artefacts can
+be inspected:
+
+\begin{enumerate}
+\item \texttt{fetch\_city.py} downloads a city from the Massive-STEPS collection and
+flattens its trails into a check-in table with columns \texttt{trail\_id},
+\texttt{user\_id}, \texttt{venue\_category}. The file is read as UTF-8 so that non-ASCII
+category names (e.g.\ ``Caf\'e'') are preserved.
+\item \texttt{user\_overlap.py} reports how many users appear in \emph{both} periods,
+which determines whether per-user modelling is possible at all (Section~\ref{sec-unit}).
+\item \texttt{build\_items.py} aggregates check-ins into the chosen unit, computes the
+category distribution per period, derives a change label, and emits one item per unit.
+\end{enumerate}
+
+Authored items for the other four tasks are converted into the same schema by
+\texttt{convert\_qa.py}, so that every task whether generated or hand-written is
+served and scored by the same code path.
+
+\section{Task definitions}
+
+\subsection{Task 1 --- Next-POI Category Prediction}
+\owner{Dhanesh}
+\noindent Task~1 asks the model to continue a short check-in trajectory by choosing the
+most likely next \emph{broad POI category} from four options. It is a closed
+multiple-choice task. The required answer is a category such as \texttt{Food} or
+\texttt{Travel \& Transport}, not the name of a particular venue. This is also the main
+boundary between Task~1 and Task~4: Task~1 tests category selection against a fixed gold
+answer, whereas Task~4 asks for an open prediction and an explanation.
+
+The Task~1 evaluation set contains 400 items sampled from a verified pool of 2,832
+held-out Massive-STEPS trajectories. The evaluated set covers 15 cities, ten broad POI
+categories, and balanced difficulty tiers: 133 easy, 133 medium, and 134 hard items. For
+each item, the final check-in is withheld and its Foursquare category identifier is
+mapped to the benchmark's broad taxonomy. The visible context contains only the earlier
+POI categories and timestamps. The mapped target forms the correct answer and is
+presented with three distractors.
+
+Difficulty is assigned from the relationship between the history and the held-out broad
+category. An item is easy when the target repeats the broad category of the most recent
+check-in, medium when it appears earlier in the retained history, and hard when it does
+not appear in that history. Every target mapping can be traced to its source trail and
+Foursquare category identifier.
+
+For example, one Sydney item shows a \texttt{Courthouse} followed by a
+\texttt{College Academic Building}. The options are \texttt{Shop \& Service},
+\texttt{Travel \& Transport}, \texttt{College \& University}, and \texttt{Food}. The
+held-out next check-in is a \texttt{College Engineering Building}, so the reference
+answer is \texttt{College \& University}. The model instead predicts \texttt{Food}.
+Predictions are scored by exact match after normalising case and whitespace. The task
+uses accuracy and macro-F1. On the 400-item set, the zero-shot model achieves $0.268$
+accuracy and $0.271$ macro-F1.
+
+\subsection{Task 2 --- Weekday vs.\ Weekend Inference}
+\owner{Chinmoy}
+\noindent \todo{define the task: given a day of check-ins (with the absolute date
+hidden), infer weekday vs.\ weekend. Example item; scoring (accuracy, macro-F1). Note the
+date-hiding design times given as offsets from an unlabelled day which forces
+reasoning over the activity pattern rather than reading the date.}
+Task 2 evaluates the ability of a LLM to determine if a series of users check-ins took place on a weekday or a weekend. Each item contains the relative time of each check-in as well as the sorted POI categories that an individual user visited withing a single hidden calendar day. The model must select one of two answer classes which are: Weekday or Weekend.
+
+The model  input does not include the day name or the actual date. Rather, an unlabeled relative day format is used, for example, Train Station @ D+0 08:15 or Shopping Mall @ D+0 14:30. Because of this, the model must deduce with right reasoning from the behavioral patterns in the trajectory rather than directly from the calendar date.
+
+To make its prediction, the model considers various behavioral signals, such as the timing and sequence of visits, travel patterns during the morning and evening, visits to workplaces or educational institutions, and activities such as shopping, dining, recreation, and nightlife. A sequence involving early-morning transport followed by work or education may suggest that it's a weekday, while a late start combined with shopping, leisure or entertainment may suggest that it's a weekend. However, as many of these activities can take place on both weekdays and weekends, these patterns are not necessarily definitive.
+
+
+
+
+
+
+
+
+\subsection{Task 3 --- Two-Period Change Detection}\label{sec-task3-design}
+\noindent Task~3 departs from the within-period framing of the other four tasks. Rather
+than reasoning about a single trajectory, the model is shown the distribution of POI
+categories visited in a spatial unit during 2013 and the corresponding distribution
+during 2018, and is asked how the visitation pattern changed. It must produce two things:
+a short written characterisation of the change, and a single categorical \emph{change
+label} drawn from a fixed set.
+
+\paragraph{Unit of analysis.}\label{sec-unit}
+The natural unit would be the individual user: how did \emph{this person's} behaviour
+change between the two periods? The data does not support this. Running
+\texttt{user\_overlap.py} over Sydney finds that only 2 of approximately 740 users appear
+in both periods, and none has at least five check-ins in each. The same pattern holds
+across the other cities: the 2013 and 2018 samples are effectively disjoint populations.
+Per-user change detection and therefore any supervised per-user model --- is
+precluded by the dataset, not by choice. The benchmark therefore adopts the \textbf{city}
+as the unit of analysis, yielding one item per city with usable coverage in both periods.
+The cost of this choice is examined in Section~\ref{sec-limitations}.
+
+\paragraph{Deriving the gold label.}
+For each period, the pipeline computes the share of check-ins falling into each POI
+category over the \emph{full} distribution (not a truncated top-$k$), then maps categories
+onto a coarser set of behavioural \emph{themes}: home/residential, work, transit, food,
+leisure, outdoors, education, civic, and shopping, with an \texttt{other} bucket for
+categories the taxonomy does not cover. The gold label is the theme whose share of visits
+\emph{grew} the most between the two periods, provided that growth exceeds a threshold of
+five percentage points. Two further labels handle the remaining cases:
+\texttt{increased\_diversity}, when the entropy of the theme distribution rises
+appreciably without a single dominant riser, and \texttt{no\_major\_change}, when no theme
+rises beyond the threshold. The full label set is
+\{\texttt{shift\_to\_transit}, \texttt{shift\_to\_food}, \texttt{shift\_to\_leisure},
+\texttt{shift\_to\_shopping}, \texttt{shift\_to\_outdoors},
+\texttt{shift\_to\_residential}, \texttt{shift\_to\_work}, \texttt{increased\_diversity},
+\texttt{no\_major\_change}\}.
+
+Each item stores the per-theme shares for both periods together with their differences,
+so that the label is auditable: a reader can check the rule's output against the
+underlying movement rather than taking it on trust. This transparency is what makes
+Section~\ref{sec-label-quality} possible.
+
+\paragraph{Evaluation tracks.}
+Two methods predict the same label on the same items and are therefore directly
+comparable. A \emph{majority-class baseline} predicts the most frequent gold label for
+every item; it is deliberately unintelligent, and exists to establish the floor that any
+real method must clear. A \emph{zero-shot LLM} is shown both category distributions and
+the label set, and returns a label together with a written explanation. The explanation
+is scored separately by an LLM judge against the item's rubric, which asks whether the
+answer identifies the main rising theme, identifies at least one declining category, and
+refrains from inventing categories absent from the data.
+
+\subsection{Task 4 --- Zero-Shot POI Reasoning}
+\noindent Task 4 evaluates a model's ability to perform open-ended reasoning about a user's likely next place, behaviour, or intent given a partial check-in trajectory and a target time, without any task-specific training. Unlike the closed-format Tasks 1, 2, and 5, which constrain the model to a fixed set of answer options, Task 4 requires the model to generate a free-text response that demonstrates both factual accuracy and coherent spatiotemporal reasoning.
+
+\paragraph{Task formulation.} Each item presents the model with a user's recent check-in trajectory (a sequence of timestamped POI categories) and a target time (e.g., ``19:45 on the same day''). The model must answer an open-ended question such as: ``Based on this user's recent check-in pattern, what is the user most likely to do next, and why?'' The question is designed to test whether the model can integrate temporal context, historical behaviour patterns, and commonsense knowledge about urban routines to produce a plausible prediction with explanatory reasoning.
+
+\paragraph{Example item.}
+\begin{verbatim}
+Context sequence:
+  - Residential Area @ 07:20
+  - Train Station @ 07:55
+  - Office @ 08:30
+  - Convenience Store @ 12:05
+  - Office @ 12:25
+  - Ramen Shop @ 18:40
+  - Train Station @ 19:15
+
+Target time: 19:45 on the same day
+
+Question: Based on this user's recent check-in pattern, what is
+          the user most likely to do next, and why?
+
+Reference answer: The user is most likely heading home to a
+residential area. After a typical workday (office, convenience
+store for lunch, back to office, ramen shop for dinner), the train
+station visit at 19:15 suggests the evening commute has begun.
+At 19:45, the most logical next step is arriving at a residential
+area near their home station.
+
+Reference ranking: 1. Residential Area | 2. Convenience Store |
+                   3. Bar | 4. Gym
+\end{verbatim}
+
+\paragraph{Scoring rubric.} Open-answer items are scored by an LLM judge (Gemini-2.5-flash) against each item's marking guide, with per-criterion scores aggregated into an overall reasoning score in $[0,1]$. The marking guide for each item is derived from the reference answer and checks whether the model's response:
+\begin{enumerate}
+\item Identifies the dominant behavioural pattern evident in the trajectory (e.g., a weekday commute, a student study day, an evening leisure sequence).
+\item Names the most likely next POI category or categories consistent with that pattern and the target time.
+\item Explains the temporal logic connecting the trajectory to the prediction (e.g., why a train station at 19:15 signals a commute rather than a social outing).
+\item Refrains from inventing POI categories not present in the dataset or the trajectory context.
+\end{enumerate}
+The mean score across all criteria, averaged over items, is reported as the \emph{reasoning score}. A score of 1.0 indicates that the model's response satisfies all criteria; 0.0 indicates that it fails on every criterion.
+
+\paragraph{Item set.} The Task 4 item set contains five items across five cities (Tokyo, Sydney, Jakarta, Melbourne, New York), with difficulty tiers ranging from easy to hard. Items are authored manually to test specific reasoning skills: routine extrapolation (easy), cultural-context-aware disambiguation (medium), and ambiguous evening-leisure prediction where multiple outcomes are plausible (hard). Each item is validated by two authors for clarity, solvability, and rubric alignment before inclusion.
+
+\paragraph{Evaluation protocol.} The zero-shot LLM is given the full context sequence, the target time, and the question, with no examples or task-specific instructions beyond the shared benchmark schema. The model's response is parsed and submitted to the LLM judge together with the reference answer and the item-specific marking guide. The judge returns a JSON object with an overall score and a brief justification, which is stored for item-level inspection in the reference web application.
+
+\subsection{Task 5 --- User Preference Shift}
+\owner{Jiayi}
+\noindent \todo{define the task: given a check-in sequence and a short natural-language
+preference update, predict the next category consistent with the updated preference
+(multiple choice). Example item; scoring (accuracy, macro-F1). Note the category taxonomy
+used for the options.}
+
+\section{Reference implementation}
+\noindent The benchmark is accompanied by a web application hosting all five tasks,
+deployed at \texttt{waypoint-analytics.up.railway.app}. It is a Flask application with no
+database: each task's items are loaded from a JSON Lines file at startup and held in
+memory, and a task's tab becomes live automatically once its items file is present. The
+design intent is that the benchmark should be \emph{inspectable} rather than merely
+reportable for every item a reader can see the context the model was given, the
+reference answer, the rubric, and the raw record.
+
+Each task exposes two views. The \emph{Items} view lists that task's questions with their
+context, city, and difficulty. The \emph{Evaluate} view appears once a task has results,
+and reports the metrics appropriate to its answer type: accuracy and macro-F1 for closed
+tasks, mean reasoning score for open tasks, and, for Task~3, the full scoreboard comparing
+the baseline against the zero-shot LLM together with a per-item table of gold label versus
+prediction. Task~3 additionally has a bespoke view rendering the 2013 and 2018 category
+distributions as paired bars with the per-category change in percentage points, so that a
+disagreement between the rule and the model can be examined directly against the data.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\chapter{Experiments and Results}\label{ch-results}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\noindent Task~3 is reported at greater length than the others because it is the only
+task with a derived gold-label rule and two competing prediction tracks, and therefore
+the only one in which the ground truth is itself under test. The remaining four tasks
+are single-track multiple-choice or open-answer items; their results are reported
+together in Section~\ref{sec-alltasks}, with each task's interpretation written by its
+owner.
+
+\section{Experimental setup}
+\noindent All five tasks are evaluated with the same zero-shot large language model,
+
+\texttt{gemini-2.5-flash}, accessed through the Gemini API on 8~July~2026. Pinning a
+single model version is deliberate: an earlier round of experiments used a floating model
+alias and produced results that could not be reproduced, and a second round used different
+models for different tasks, producing numbers that were not comparable across tasks. All
+results reported here come from one model on one date.
+
+Prompts are zero-shot: the model receives the item's question and context and, for closed
+items, the list of options with an instruction to answer with the exact text of one
+option. Replies are matched back to the option set; a reply matching no option is recorded
+as invalid. Open items receive no options and are asked for a two- or three-sentence
+answer, which is then graded by the same model acting as a judge against the item's
+rubric, returning a score in $[0,1]$.
+
+Closed tasks report accuracy and macro-F1 over the answer classes. Open tasks report the
+mean reasoning score. Task~3 reports both, plus a majority-class baseline over the same
+items. All item sets are small at this stage; Section~\ref{sec-limitations} states what
+this does and does not permit.
+
+\section{Task 3: two-period change detection}\label{sec-task3-results}
+
+\subsection{Items and label distribution}
+Nine cities have usable coverage in both periods and yield one item each: Sydney, Jakarta,
+Melbourne, Moscow, New York, Istanbul, Kuwait City, Petaling Jaya, and S\~ao Paulo. Tokyo
+is present in the dataset but contains no 2013 trails, and is correctly skipped by the
+pipeline's empty-period guard.
+
+The theme-based rule assigns four distinct labels across the nine cities:
+\texttt{shift\_to\_food} (Moscow, New York, Istanbul, Kuwait City, S\~ao Paulo),
+\texttt{no\_major\_change} (Melbourne, Petaling Jaya), \texttt{shift\_to\_outdoors}
+(Sydney), and \texttt{shift\_to\_transit} (Jakarta). Five of the nine available labels are
+never assigned, and \texttt{increased\_diversity} is not triggered on any city; the label
+distribution is therefore heavily imbalanced, which matters for the baseline below.
+
+An earlier version of the rule, which computed theme shares over a truncated top-eight
+category list and used only three themes, labelled six of the nine cities
+\texttt{no\_major\_change}. Recomputing over the full distribution with a nine-theme
+taxonomy removed that degeneracy.
+
+\subsection{Results}
+Table~\ref{tab-task3} reports both tracks on the nine items.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{lccc}
+\toprule
+Method & Accuracy & Macro-F1 & Reasoning \\
+\midrule
+Majority baseline            & 0.556 & 0.079 & --- \\
+Zero-shot LLM (2.5-flash)    & 0.222 & 0.111 & 0.883 \\
+\bottomrule
+\end{tabular}
+\caption{Change-detection results on nine city-level items.}
+\label{tab-task3}
+\end{table}
+
+These numbers require care, and the naive reading is wrong. The baseline's accuracy of
+$0.556$ does not indicate a strong method: it predicts \texttt{shift\_to\_food} for every
+item and is right on five of nine solely because that label is the most frequent. Its
+macro-F1 of $0.079$ --- near the floor exposes that it distinguishes nothing.
+Accuracy and macro-F1 must be read together; accuracy alone would mislead.
+
+The zero-shot LLM agrees with the gold label on two of nine items (Jakarta and Kuwait
+City), for an accuracy of $0.222$, while its written explanations score $0.883$ against
+the rubric. The model is not producing poor answers. It is producing answers that the
+judge grades highly and that disagree with the rule's label. On the remaining seven items
+it most often argues for \texttt{shift\_to\_leisure} where the rule assigns
+\texttt{shift\_to\_food} or \texttt{no\_major\_change}.
+
+Two readings of that gap are available: the model is wrong, or the label is. The next
+subsection examines the data directly rather than assuming either.
+
+\subsection{What the label schema can and cannot express}\label{sec-label-quality}
+The rule names the theme with the largest \emph{rise}. Table~\ref{tab-deltas} sets that
+against the largest theme movement of any sign, computed from the per-item theme deltas
+stored with each record.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{llrr}
+\toprule
+City & Gold label & Largest movement & Largest rise \\
+\midrule
+Sydney        & \texttt{shift\_to\_outdoors} & outdoors\ \ $+5.8$  & $+5.8$ \\
+Jakarta       & \texttt{shift\_to\_transit}  & shopping\ \ $-6.9$  & $+6.6$ \\
+Melbourne     & \texttt{no\_major\_change}   & transit\ \ $-6.0$   & $+2.9$ \\
+Moscow        & \texttt{shift\_to\_food}     & education\ \ $-10.9$& $+6.7$ \\
+New York      & \texttt{shift\_to\_food}     & food\ \ $+5.9$      & $+5.9$ \\
+Istanbul      & \texttt{shift\_to\_food}     & food\ \ $+9.0$      & $+9.0$ \\
+Kuwait City   & \texttt{shift\_to\_food}     & food\ \ $+19.9$     & $+19.9$ \\
+Petaling Jaya & \texttt{no\_major\_change}   & other\ \ $+3.9$     & $+2.0$ \\
+S\~ao Paulo   & \texttt{shift\_to\_food}     & transit\ \ $-14.8$  & $+8.0$ \\
+\bottomrule
+\end{tabular}
+\caption{Theme-level change in percentage points. In five of nine cities the largest
+movement is not the theme the label names; in four of those it is a decline, which the
+schema cannot express.}
+\label{tab-deltas}
+\end{table}
+
+Where a single theme dominates, the rule is sound. Kuwait City's food theme gains
+$+19.9$pp, nearly three times the next largest movement, and the LLM agrees with the label.
+
+Elsewhere the schema discards most of the change. In \textbf{S\~ao Paulo} the label is
+\texttt{shift\_to\_food} on a food rise of $+8.0$pp, while transit falls by $-14.8$pp:
+nearly twice as large, and invisible to a rule that labels by the dominant riser.
+\textbf{Moscow} is labelled the same way while education falls $-10.9$pp. Most starkly,
+\textbf{Melbourne} is labelled \texttt{no\_major\_change} because no theme rises past the
+five-point threshold, even though transit visits fell $-6.0$pp --- the rule reports that
+nothing happened in a city where something plainly did. In \textbf{Petaling Jaya} the
+largest movement belongs to the unmapped \texttt{other} bucket, a gap in the theme
+taxonomy rather than in the data.
+
+Excluding Kuwait City, the largest \emph{rise} in any city, the only quantity the rule
+consults never exceeds $9.0$pp, while movements of up to $14.8$pp occur among the
+declines. Forcing a multi-directional distributional change into a single ``shift toward
+$X$'' token is therefore lossy in a way that is not incidental but structural.
+
+It follows that the LLM's label accuracy of $0.222$ cannot be read, on its own, as a
+measurement of the model. It is in part a measurement of how much information the label
+schema discards. This does not establish that the model's preferred labels are correct
+either; on the six cities whose largest movement is under ten percentage points, the
+choice among several labels is under-determined, and two reasonable readers may disagree
+without either being wrong. Resolving that requires a richer label schema or human
+adjudication, both of which are planned (Section~\ref{sec-plan}).
+
+\section{Results across all five tasks}\label{sec-alltasks}
+Table~\ref{tab-alltasks} reports every task under the same model. Closed tasks are scored
+by exact match; open tasks by the rubric judge.
+
+\begin{table}[h]
+\centering
+\begin{tabular}{llccc}
+\toprule
+Task & Type & $N$ & Accuracy / Macro-F1 & Reasoning \\
+\midrule
+1 --- Next-POI Category   & closed & 400 & 0.268 / 0.271 & --- \\
+2 --- Weekday vs Weekend  & closed & 12 & 0.50 / 0.50 & --- \\
+3 --- Change Detection    & both   & 9  & 0.22 / 0.11 & 0.883 \\
+4 --- Zero-Shot Reasoning & open   & 5  & ---         & 0.58 \\
+5 --- Preference Shift    & closed & 5  & 1.00 / 1.00 & --- \\
+\bottomrule
+\end{tabular}
+\caption{All five tasks under \texttt{gemini-2.5-flash}, 8~July~2026. Item counts are
+small; these figures are indicative and are scaled in the work described in
+Section~\ref{sec-plan}.}
+\label{tab-alltasks}
+\end{table}
+
+At these item counts the individual scores carry wide uncertainty, and the table should be
+read for the \emph{spread} rather than for any single number. The spread itself is the
+substantive observation: the same model, on the same dataset, under the same prompt
+protocol, ranges from chance to ceiling depending only on how the items were built. Each
+task's result is interpreted by its owner below.
+
+\subsection{Task 1 --- Next-POI Category}
+\owner{Dhanesh}
+\noindent The zero-shot model answers 107 of the 400 Task~1 items correctly, giving an
+accuracy of $0.268$ and a macro-F1 of $0.271$. Performance decreases across the
+difficulty tiers: $35.3\%$ on easy items, $28.6\%$ on medium items, and $16.4\%$ on
+hard items. This suggests that the model handles repeated or visible trajectory patterns
+better than transitions to categories not already present in the user's recent history.
+
+The predictions also show a strong bias toward \texttt{Food}. The model selects this
+category for 177 of the 400 items, although it is the reference answer for only 43
+items. This contributes to the low overall accuracy and shows that the model often falls
+back on a common POI category when the trajectory is ambiguous.
+
+\subsection{Task 2 --- Weekday vs.\ Weekend}
+\owner{Chinmoy}
+\noindent The model scores $0.50$ accuracy and $0.50$ macro-F1 on twelve items: chance, on
+a binary decision.
+\todo{interpret: how much weekday/weekend signal survives once the absolute date is
+hidden? Do the items the model answers correctly share a property (e.g.\ a commute
+pattern, or a purely leisure day)? Relate this to the model-sensitivity observation in
+Section~\ref{sec-modelsens}.}
+
+\subsection{Task 3 --- Two-Period Change Detection}
+\noindent Reported in full in Section~\ref{sec-task3-results}.
+
+\subsection{Task 4 --- Zero-Shot POI Reasoning}
+\owner{Hanju}
+\noindent The rubric judge awards a mean reasoning score of $0.58$ across five items, with
+individual scores of $1.00$, $0.70$, $0.50$, $0.50$ and $0.20$. The judge therefore
+discriminates between answers rather than rubber-stamping them.
+\todo{interpret: what distinguishes the item scored $1.00$ from the one scored $0.20$?
+Does the rubric reward the reasoning steps it was intended to reward, or is it rewarding
+surface features such as answer length?}
+
+\subsection{Task 5 --- User Preference Shift}
+\owner{Jiayi}
+\noindent The model answers all five items correctly ($1.00$ accuracy, $1.00$ macro-F1).
+\todo{interpret: a ceiling score indicates the items are too easy rather than that the
+model is strong. Does the natural-language preference update state the target category
+directly, so that the check-in trajectory need not be consulted at all? What would make
+the task harder, and how will the scaled item set (more cities, less explicit updates)
+address this?}
+
+\subsection{Sensitivity to model choice}\label{sec-modelsens}
+\noindent One incidental observation deserves recording. During earlier runs Task~2 was
+evaluated on two other models: one predicted \texttt{weekday} for almost every item, the
+other predicted \texttt{weekend} for almost every item, while \texttt{gemini-2.5-flash}
+produces a mixed and roughly balanced set of predictions. A task whose apparent difficulty
+inverts with the choice of model is one whose signal is weak enough that models fall back
+on a prior. This both motivates pinning a single model for the headline results and
+constitutes a preliminary finding about Task~2. A controlled multi-model comparison has
+not been run, and the observation should be treated as such.
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\chapter{Discussion and Conclusion}\label{ch-conclusion}
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\owner{Each task owner adds their task's limitation to 5.2}
+
+\section{Discussion}
+\noindent Three things follow from the results.
+
+\paragraph{Ground truth is a design choice and can be the binding constraint.}
+Task~3's headline pairing an LLM scoring $0.222$ on labels and $0.883$ on reasoning says less about the model than about the label schema. Collapsing a multi-directional
+change in a city's category distribution into one ``shift toward $X$'' token is lossy, and
+Table~\ref{tab-deltas} quantifies the loss: the schema fails to name the largest
+theme-level movement in five of nine cities. The rule is transparent and reproducible,
+which are real virtues, but transparency is not correctness. Where a rule and a strong
+model disagree systematically, the rule deserves to be treated as a hypothesis rather than
+as truth while noting that this does not, by itself, make the model right.
+
+\paragraph{Aggregation trades signal for stability.}
+The city-level unit was forced by the near-total absence of cross-period user overlap. But
+aggregating to the city averages away much of the variation the task exists to detect.
+Outside Kuwait City, no theme in any city \emph{rises} by more than $9.0$pp, and the
+five-point threshold consequently sits uncomfortably close to the signal it is meant to
+separate from noise close enough that two cities fall on the \texttt{no\_major\_change}
+side of it despite double-digit movements elsewhere in their distributions. There is a
+genuine trade-off between the size of the spatial unit and the strength of the change
+signal, and the city sits at the wrong end of it.
+
+\paragraph{Difficulty must be designed, not assumed.}
+Across the five tasks the model scores from chance to ceiling, and at both extremes the
+score reflects item construction rather than model capability. A benchmark item is
+informative only if a competent model can plausibly get it wrong and an incompetent one can
+plausibly get it right. Tasks~2 and~5 currently fail that test in opposite directions.
+
+\section{Limitations}\label{sec-limitations}
+\noindent The limitations below are substantial, and each is matched to a planned remedy
+in Section~\ref{sec-plan}.
+
+\begin{itemize}
+\item \textbf{Small item counts.} Tasks carry between 5 and 12 items. With $N=5$ a single
+item moves accuracy by 20 percentage points. A precision-based sample-size calculation
+(95\% margin of error $\approx 1.96\sqrt{p(1-p)/N}$, worst case at $p=0.5$) gives a margin
+of roughly $\pm 14\%$ at $N=50$, $\pm 10\%$ at $N=100$ and $\pm 7\%$ at $N=200$. No result
+in Chapter~\ref{ch-results} is precise enough to separate two close methods, and none is
+claimed to be.
+
+\item \textbf{Task~3's $N$ is bounded by the data, not by effort.} Because the unit is a
+spatial region compared across two periods, an item exists only where that region has
+coverage in \emph{both} 2013 and 2018. At city level this yields nine items and no more.
+Task~3 will report a smaller $N$ than the multiple-choice tasks by construction; this is a
+property of the task rather than an oversight, and the finer unit described in
+Section~\ref{sec-plan} raises it but will not eliminate the gap.
+
+\item \textbf{Severe period-size imbalance.} The periods are very unevenly sampled per
+city: Moscow contributes $65{,}137$ check-ins in 2013 against $998$ in 2018, and Jakarta
+$271{,}269$ against $3{,}435$, while Kuwait City is imbalanced in the opposite direction
+($27{,}371$ against $113{,}677$). Because the pipeline works in category \emph{proportions}
+this does not bias the labels mechanically, but the thinner period's distribution carries
+much higher variance. Moscow in particular should be read as a low-confidence item.
+
+\item \textbf{The single-label change schema.} As Section~\ref{sec-label-quality} shows,
+the label names the dominant \emph{rising} theme and is therefore structurally unable to
+express a change dominated by a decline (S\~ao Paulo, $-14.8$pp in transit; Moscow,
+$-10.9$pp in education), or to register any change at all when no theme clears the
+threshold despite substantial movement (Melbourne). No human adjudication of borderline
+cases has been performed, and the theme taxonomy leaves an \texttt{other} bucket that is
+the largest mover in one city.
+
+\item \textbf{Single model, single prompt.} All reported results come from one zero-shot
+model with one prompt formulation on one date. No prompt-sensitivity analysis, few-shot
+comparison, or controlled multi-model comparison has been run, though the Task~2
+observation in Section~\ref{ch-results} suggests model choice is not neutral.
+
+\item \textbf{Task~1 category abstraction.} Task~1 contains 400 verified Massive-STEPS
+items across 15 cities, but the fine-grained held-out POIs are mapped into ten broad
+categories. This makes evaluation consistent while removing distinctions between related
+venue types. Performance may also depend on the selected distractors and the distribution
+of categories in the test set.
+
+\item \textbf{Item grounding varies across the remaining tasks.} Tasks 2, 4 and 5 are
+hand-authored rather than sampled from the dataset, and Task~5's items presently cover a
+single city (Petaling Jaya).
+\todo{each task owner: state your task's grounding and any known weakness here.}
+\end{itemize}
+
+\section{Work planned before final submission}\label{sec-plan}
+\noindent Each limitation above has a corresponding deliverable in the remaining weeks.
+
+\paragraph{Scaling the item sets (weeks 8--9).} A common target $N$ will be agreed for the
+multiple-choice and open tasks on the basis of the margin-of-error calculation above.
+Task~1 has been scaled to 400 evaluated items drawn from a verified pool of 2,832
+Massive-STEPS trajectories. The remaining verified items are retained as an extended set
+for later evaluation rather than being mixed into the current reported result.
+Tasks 2, 4 and 5 will be scaled toward the same target, and Task~5's items will
+be extended beyond a single city and rewritten so that the preference update does not state
+the answer.
+
+\paragraph{A finer spatial unit for Task~3 (weeks 8--9).} The locality of each check-in is
+present in the raw record text alongside the category. Aggregating to (city, neighbourhood)
+pairs rather than to whole cities raises $N$ and sharpens the change signal, since
+neighbourhood-level shifts are larger than city averages. A minimum check-in count per unit
+per period will be imposed so that each item's distribution is estimated from adequate data;
+$N$ will be whatever that threshold admits and will be reported as such. Retaining the
+city-level results alongside the finer unit turns the aggregation trade-off identified in
+Section~\ref{ch-conclusion} into an explicit two-scale comparison rather than an assumption.
+
+\paragraph{A revised label schema (week 9).} The single-label formulation will be extended
+to record the dominant decline alongside the dominant rise, so that cities such as S\~ao
+Paulo and Melbourne can be characterised correctly, and the \texttt{other} bucket will be
+reduced by extending the theme taxonomy. Borderline cities, those whose largest movement
+is under ten percentage points will be adjudicated by hand, and the resulting labels
+compared against both the rule and the model.
+
+\paragraph{Broader evaluation, if time permits (week 10).} A controlled comparison across
+two or three models, and a small prompt-sensitivity check on Task~2, would establish
+whether the model-choice effect observed above is systematic. This is contingent on the
+above being complete and is not required for the benchmark's core claims.
+
+\paragraph{Reporting (weeks 10--11).} The peer review in week~8 and the group presentation
+in week~10 will use the scaled item sets where available and the current results where not,
+with the distinction stated. The final thesis reports the scaled results.
+
+\section{Conclusion}
+\noindent This thesis presented Waypoint Analytics, a five-task benchmark for mobility and
+POI reasoning over the Massive-STEPS dataset, together with a deployed reference
+implementation and a zero-shot evaluation conducted identically across all five tasks. The
+tasks span the full range from chance to ceiling, and in both extreme cases the score is
+determined by how the items were built rather than by the model.
+
+Its most substantive result concerns ground truth. On the two-period change-detection task
+a zero-shot language model disagrees with the rule-derived labels on seven of nine cities
+while its explanations are graded highly, and direct inspection of the theme distributions
+shows that the rule fails to name the largest movement in five of those nine. The label
+schema, not the model, is what limits the task. That conclusion rests on nine items and is
+preliminary; establishing it properly, on a finer spatial unit and against adjudicated
+labels, is the work that follows.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\section{Data Card}\label{sec-data-card}
+\paragraph{Source.}
+The benchmark uses Massive-STEPS semantic POI check-ins from multiple cities and two
+collection periods. The source data records sequences of visits to categories such as
+restaurants, offices, parks, residential areas, and transport locations.
+
+\paragraph{Transformation.}
+The check-in trajectories are converted into QA records using the shared benchmark
+format. Each record contains the question context, answer options or an item-specific
+rubric, a reference answer, a rationale, the task identifier, and difficulty metadata.
+Fine-grained POI categories are mapped to broader categories where required by the task.
+
+\paragraph{Coverage.}
+The current available item pools contain 400 items for Task~1, 385 items for Task~2,
+nine city-level items and 77 additional probes for Task~3, 385 items for Task~4, and 385
+items for Task~5. Where an experiment evaluates only a subset of a pool, the exact
+evaluated item count is reported alongside that result.
+
+\paragraph{Intended use and limitations.}
+The benchmark is intended for research evaluation of mobility and POI reasoning. The
+check-ins are historical and unevenly distributed across cities and collection periods,
+so results should not be generalised to present-day population mobility. The benchmark
+also represents observed check-ins rather than a complete account of an individual's
+movement or intent.
+
+\section{Ethical Considerations}\label{sec-ethics}
+\paragraph{Core risk.}
+Mobility traces remain sensitive even when direct identifiers are removed. A sequence of
+visits can reveal routines, likely home or work areas, and visits to potentially sensitive
+locations. Anonymisation therefore reduces direct identification risk but does not remove
+the possibility of re-identification or harmful inference.
+
+\paragraph{Mitigations and responsible framing.}
+User identifiers are anonymised in the benchmark items, headline findings are reported in
+aggregate, and the tasks do not require identity inference. Results are framed as model
+performance on benchmark records rather than claims about particular people. The benchmark
+is intended for research evaluation, not surveillance, profiling, or decisions about
+individuals, and it should not be used to make sensitive personal claims.
+
+\paragraph{Future validation.}
+Later releases should document dataset drift, geographic and category bias, and the
+limitations of LLM-based judging. Independent validation is needed before applying the
+benchmark or its conclusions outside the stated research setting.
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+\clearpage
+\addcontentsline{toc}{chapter}{References}
+\bibliographystyle{unswthesis}
+\begin{thebibliography}{99}
+
+\bibitem{massivesteps}
+Wilson Wongso, Hao Xue and Flora D. Salim\ (2025). 
+Massive-STEPS: Massive Semantic Trajectories for Understanding POI Check-ins -- Dataset and Benchmarks
+. \emph{arXiv:2505.11239}.
+\todo{confirm the author list and title from the paper.}
+\bibitem{STBench}
+Wenbin Li, Di Yao, Ruibo Zhao,\ et al.\ (2024).
+STBench: Assessing the Ability of Large Language Models in Spatio-Temporal Analysis.
+\emph{arXiv:2406.19065}.
+\todo{STBench --- add authors, title, venue/arXiv.}
+\bibitem{TempReason}
+Qingyu Tan, Hwee Tou Ng and Lidong Bing\ (2023).
+Towards Benchmarking and Improving the Temporal Reasoning Capability of Large Language Models.
+\emph{ACL 2023, arXiv:2306.08952}.
+\todo{TempReason --- add details.}
+\bibitem{STARK}
+Pengrui Quan, Brian Wang, Kang Yang,\ et al.\ (2025).
+Benchmarking Spatiotemporal Reasoning in LLMs and Reasoning Models:
+Capabilities and Challenges.
+\emph{NeurIPS 2025}.
+\todo{STARK / ST-Bench --- add details.}
+\bibitem{ref5} \todo{Survey / additional references cited in Chapter 2.}
+\bibitem{GenUP}
+Wilson Wongso, Hao Xue and Flora D. Salim (2024).
+GenUP: Generative User Profilers as In-Context Learners for Next POI Recommender Systems.
+\emph{arXiv:2410.20643}.
+\end{thebibliography}
+
+\end{document}
